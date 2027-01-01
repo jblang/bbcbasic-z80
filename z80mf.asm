@@ -261,31 +261,10 @@ ENFAIL:		POP	AF
 ;----------------------------------------------------------------
 ;Consola
 ;----------------------------------------------------------------
-;FASTOUT - A=char; preserva todo (salvo flags)
-;FASTOUT - A=char. $07 (BEL) suena en el PSG y no se imprime:
-;sin esto, el VDP lo pinta como el glifo 7 (un punto).
-;Periodo 142 (~880 Hz), 5 ticks PIT (100 ms). Si PIT_TICKS==0
-;no hay PIT (Z80FRAME): el tono no caducaria nunca, se omite.
-FASTOUT:	CP	07H
-		JR	NZ,FASTOUT_PUTC
-		PUSH	AF
-		PUSH	BC
-		PUSH	DE
-		PUSH	HL
-		LD	HL,(ZPIT)
-		LD	A,H
-		OR	L
-		JR	Z,FASTOUT_BX
-		LD	DE,142
-		LD	HL,5
-		LD	B,33			;PSGSND
-		RST	20H
-FASTOUT_BX:	POP	HL
-		POP	DE
-		POP	BC
-		POP	AF
-		RET
-FASTOUT_PUTC:	PUSH	AF
+;FASTOUT - A=char. Preserva todo (salvo flags).
+;El $07 (BEL) lo convierte en pitido PSG el firmware
+;(VDP_PUTCHAR), sin imprimirlo: aqui pasa tal cual.
+FASTOUT:	PUSH	AF
 		PUSH	BC
 		PUSH	DE
 		PUSH	HL
