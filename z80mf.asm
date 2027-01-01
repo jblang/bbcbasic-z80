@@ -262,7 +262,30 @@ ENFAIL:		POP	AF
 ;Consola
 ;----------------------------------------------------------------
 ;FASTOUT - A=char; preserva todo (salvo flags)
-FASTOUT:	PUSH	AF
+;FASTOUT - A=char. $07 (BEL) suena en el PSG y no se imprime:
+;sin esto, el VDP lo pinta como el glifo 7 (un punto).
+;Periodo 142 (~880 Hz), 5 ticks PIT (100 ms). Si PIT_TICKS==0
+;no hay PIT (Z80FRAME): el tono no caducaria nunca, se omite.
+FASTOUT:	CP	07H
+		JR	NZ,FASTOUT_PUTC
+		PUSH	AF
+		PUSH	BC
+		PUSH	DE
+		PUSH	HL
+		LD	HL,(ZPIT)
+		LD	A,H
+		OR	L
+		JR	Z,FASTOUT_BX
+		LD	DE,142
+		LD	HL,5
+		LD	B,33			;PSGSND
+		RST	20H
+FASTOUT_BX:	POP	HL
+		POP	DE
+		POP	BC
+		POP	AF
+		RET
+FASTOUT_PUTC:	PUSH	AF
 		PUSH	BC
 		PUSH	DE
 		PUSH	HL
@@ -511,9 +534,7 @@ EDLP:		CALL	OSRDCH
 		CALL	OSWRCH
 		JR	EDLP
 EDFULL:		DEC	HL
-		LD	A,BEL
-		CALL	FASTOUT
-		LD	A,08H			;deshacer el avance del BEL en VDP
+		LD	A,BEL			;FASTOUT lo convierte en pitido PSG
 		CALL	FASTOUT
 		JR	EDEND
 EDBS:		LD	DE,(EDSTART)
@@ -531,9 +552,7 @@ EDDEL:		DEC	HL
 		LD	A,08H
 		CALL	OSWRCH
 		JP	EDLP
-EDBELL:		LD	A,BEL			;en VDP el BEL es el glifo 7 (un punto)
-		CALL	FASTOUT			;que avanza el cursor: backspace detras
-		LD	A,08H			;para borrarlo (como OUTNBS en NASCOM)
+EDBELL:		LD	A,BEL			;pitido PSG via FASTOUT, sin imprimir
 		CALL	FASTOUT
 		JP	EDLP
 EDKILL:		LD	A,CR
