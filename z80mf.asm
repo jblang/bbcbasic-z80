@@ -513,6 +513,8 @@ EDLP:		CALL	OSRDCH
 EDFULL:		DEC	HL
 		LD	A,BEL
 		CALL	FASTOUT
+		LD	A,08H			;deshacer el avance del BEL en VDP
+		CALL	FASTOUT
 		JR	EDEND
 EDBS:		LD	DE,(EDSTART)
 		LD	A,L
@@ -529,7 +531,9 @@ EDDEL:		DEC	HL
 		LD	A,08H
 		CALL	OSWRCH
 		JP	EDLP
-EDBELL:		LD	A,BEL
+EDBELL:		LD	A,BEL			;en VDP el BEL es el glifo 7 (un punto)
+		CALL	FASTOUT			;que avanza el cursor: backspace detras
+		LD	A,08H			;para borrarlo (como OUTNBS en NASCOM)
 		CALL	FASTOUT
 		JP	EDLP
 EDKILL:		LD	A,CR
