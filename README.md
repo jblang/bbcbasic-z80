@@ -28,3 +28,52 @@ If make is not available, run:
 ```
 z80asm -obbcbasic.com -b -d -l -m main.asm exec.asm eval.asm fpp.asm hardware.asm cpm.asm ram.asm
 ```
+
+## Z80MiniFrame port (this fork, branch `z80miniframe`)
+
+This fork adds a backend for the [Z80MiniFrame](https://github.com/tomeucapo/z80miniframe)
+(Z80AIO computer by Tomeu Capo). The core sources (`main.asm`,
+`exec.asm`, `eval.asm`, `fpp.asm`, `ram.asm`) are **unmodified**;
+the port is entirely:
+
+- `z80mf.asm` — new backend (Tomeu Capo, 2026) replacing
+  `cpm.asm` + `hardware.asm`. It implements the OS* and hardware
+  interfaces on the Z80MiniFrame firmware services
+  (`RST $08/$10/$18` console, `RST $20` VDP/FAT32 services):
+  keyboard+serial console with a simple line editor, tokenized
+  LOAD/SAVE/CHAIN, random-access files over FAT32 (8 KiB shared
+  cache), `MODE`/`COLOUR`/`GCOL`/`PLOT`/`DRAW`/`CLG`/`CLS` on the
+  TMS9918, `TIME` from the PIT ticks, and `*DIR`/`*TYPE`/`*ERA`/
+  `*LOAD`/`*SAVE`/`*BYE` OS commands. `SOUND`/`ENVELOPE`/`POINT`/
+  `ADVAL`/`TIME$` are "Not implemented" stubs, as in the generic
+  `hardware.asm`.
+- `build.py` — builds the port with `zmac` (the assembler the
+  Z80MiniFrame firmware already requires): it converts the
+  z88dk-z80asm modules above to a single zmac unit based at
+  `$8300`, probes the firmware global addresses from
+  `globals.inc`, and emits a CF-safe encoded image. The CP/M
+  `make` target above is unchanged.
+
+Build (needs `zmac` and `python3` in PATH):
+
+```
+make z80mf    # or: python3 build.py
+```
+
+The probe looks for `globals.inc` in `$Z80MF_FIRMWARE_INCLUDE`,
+then in a sibling `../z80miniframe` checkout, and otherwise uses
+the probed addresses hardcoded in `build.py` (refresh them if the
+firmware RAM map moves). Outputs in this directory:
+
+- `BBCBASIC_Z80MF.hex` — runtime image at `$8300`: send it with
+  the firmware monitor `R` command over UART, then run `G8300`.
+- `BBCZ80.BIN` — CF-safe version (XOR-encoded per page, with a
+  decode bootstrap): from the monitor, `F` (mount CF), `L` the
+  file at `$8300`, then `G<bootstrap>` (the build prints the
+  address; `GC100` in the current build).
+
+Memory map: code `$8300-$C0xx`, user program `PAGE=$C400`,
+`HIMEM=$DA00` (the 8 KiB above are the backend file cache, so
+files larger than 8 KiB report "File too big"). Phase 1 limits:
+no `VDU` graphics driver beyond the statements above, and
+`PLOT` takes no mode argument, as in the generic `hardware.asm`.
