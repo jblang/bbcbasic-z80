@@ -11,7 +11,7 @@
 ;
 ;FASE 1 (esta version):
 ;- Consola unificada teclado+serie (RST 10H/18H), GETKEY con
-;  timeout por PIT_TICKS, TRAP/ESC/Ctrl-S, editor de linea simple.
+;  timeout por PIT_TICKS, TRAP/ESC/Ctrl-C/Ctrl-S, editor de linea simple.
 ;- LOAD/SAVE/CHAIN enteros via F32LOAD/F32SAVE.
 ;- OPENIN/OPENOUT/OPENUP/BGET#/BPUT#/PTR#/EXT#/EOF# con cache
 ;  de un fichero de 8 KiB compartida entre canales (memoria
@@ -125,6 +125,7 @@ ESZS		EQU	18
 ;3 EDIT (sin uso en fase 1), 6 ESC desactivado, 7 ESCAPE
 FLAGS:		DEFB	0
 INKEY:		DEFB	0
+INKEY2:		DEFB	0		;segundo char sondeado (cola TEST)
 TRPCNT:		DEFB	10
 TSTCNT:		DEFB	16
 OPTVAL:		DEFB	0
@@ -171,6 +172,7 @@ FTAB:		DEFS	7*ESZS		;canales 1..7
 OSINIT:		XOR	A
 		LD	(FLAGS),A
 		LD	(INKEY),A
+		LD	(INKEY2),A
 		LD	(OPTVAL),A
 		LD	(FCURR),A
 		LD	(CFOK),A
@@ -271,13 +273,18 @@ FASTOUT:	PUSH	AF
 		POP	AF
 		RET
 
-;TEST - sondeo ESC/Ctrl-S (diezmado: 1 de cada 16 llamadas).
+;TEST - sondeo ESC/Ctrl-C/Ctrl-S (diezmado: 1 de cada 16 llamadas).
 ;Preserva BC,DE,HL. Consume un char si hay: Ctrl-S pausa,
-;ESC marca FLAGS.7 (salvo FLAGS.6), resto va a INKEY.
-TEST:		LD	A,(INKEY)		;si hay uno guardado, no
-		OR	A			;sondear: se perderia al
-		RET	NZ			;sobrescribir la rafaga
-		PUSH	DE
+;ESC y Ctrl-C (RUN/STOP) marcan FLAGS.7 (salvo FLAGS.6), resto
+;va a la cola INKEY/INKEY2. Con la cola llena no se sondea
+;(el char sondeado se perderia al guardarlo).
+TEST:		LD	A,(INKEY)
+		OR	A
+		JR	Z,TSTPOLL
+		LD	A,(INKEY2)
+		OR	A
+		RET	NZ
+TSTPOLL:	PUSH	DE
 		PUSH	HL
 		PUSH	BC
 		LD	A,(TSTCNT)
@@ -290,13 +297,21 @@ TEST:		LD	A,(INKEY)		;si hay uno guardado, no
 		OR	A
 		JR	Z,TSTX
 		RST	10H
+		LD	B,A			;B = char sondeado
 		CP	13H			;Ctrl-S: pausa
 		JR	Z,TSTPAUSE
 		CP	ESC
 		JR	Z,TSTESC
-		LD	(INKEY),A
+		CP	03H			;Ctrl-C (RUN/STOP): break como ESC
+		JR	Z,TSTESC
+		LD	HL,INKEY
+		LD	A,(HL)
+		OR	A
+		JR	Z,TSTSTO
+		INC	HL			;INKEY lleno: va a INKEY2
+TSTSTO:		LD	(HL),B
 		JR	TSTX
-TSTPAUSE:	CALL	OSRDCH			;esperar tecla de seguir
+TSTPAUSE:	RST	10H			;esperar tecla de seguir (sin consumir la cola)
 TSTX:		POP	BC
 		POP	HL
 		POP	DE
@@ -331,18 +346,42 @@ OSWRCH:		PUSH	AF
 		POP	AF
 		JP	FASTOUT
 
+;SETESC - marca FLAGS.7 (salvo FLAGS.6). Preserva todo salvo flags.
+SETESC:		PUSH	HL
+		LD	HL,FLAGS
+		BIT	6,(HL)
+		JR	NZ,SETESCX
+		SET	7,(HL)
+SETESCX:	POP	HL
+		RET
+
 ;OSRDCH - A=char bloqueante (teclado o serie via RST 10H).
-;Destruye A,F. INKEY tiene prioridad.
+;Destruye A,F. La cola INKEY/INKEY2 tiene prioridad. Como en
+;cpm.asm, ESC y Ctrl-C marcan ademas el flag de escape.
 OSRDCH:		LD	A,(INKEY)
+		OR	A
+		JR	Z,OSRD2
+		LD	B,A
+		LD	A,(INKEY2)
+		LD	(INKEY),A
+		XOR	A
+		LD	(INKEY2),A
+		LD	A,B
+		JR	OSRDX
+OSRD2:		LD	A,(INKEY2)
 		OR	A
 		JR	Z,OSRD1
 		LD	B,A
 		XOR	A
-		LD	(INKEY),A
+		LD	(INKEY2),A
 		LD	A,B
-		RET
+		JR	OSRDX
 OSRD1:		RST	10H
-		RET
+OSRDX:		CP	ESC
+		JR	Z,OSRDESC
+		CP	03H			;Ctrl-C (RUN/STOP)
+		RET	NZ
+OSRDESC:	JP	SETESC
 
 ;RDPTICK - HL = PIT_TICKS
 RDPTICK:	LD	HL,(ZPIT)
@@ -390,16 +429,35 @@ GKINF:		RST	18H
 		RET
 
 ;OSKEY - HL=timeout cs. Carry=1 char en A, 0 timeout.
+;Como en cpm.asm, ESC y Ctrl-C marcan ademas el flag de escape
+;(el char se devuelve igualmente).
 OSKEY:		LD	A,(INKEY)
+		OR	A
+		JR	Z,OSK2
+		LD	B,A
+		LD	A,(INKEY2)
+		LD	(INKEY),A
+		XOR	A
+		LD	(INKEY2),A
+		LD	A,B
+		JR	OSKX
+OSK2:		LD	A,(INKEY2)
 		OR	A
 		JR	Z,OSK1
 		LD	B,A
 		XOR	A
-		LD	(INKEY),A
+		LD	(INKEY2),A
 		LD	A,B
-		SCF
+		JR	OSKX
+OSK1:		CALL	GETKEY
+		RET	NC
+OSKX:		CP	ESC
+		JR	Z,OSKESC
+		CP	03H			;Ctrl-C (RUN/STOP)
+		JR	NZ,OSKRET
+OSKESC:		CALL	SETESC
+OSKRET:		SCF
 		RET
-OSK1:		JP	GETKEY
 
 ;PROMPT - '>' sin TEST (como WRCH en cpm.asm)
 PROMPT:		LD	A,'>'
@@ -413,17 +471,19 @@ RESET:		XOR	A
 ;----------------------------------------------------------------
 ;OSLINE - HL=buffer (L=0). Rellena terminado en CR, A=0.
 ;Editor simple: CR termina, BKSP/DEL borra, Ctrl-U cancela
-;linea, ESC aborta via ESCAPE. Cursores y resto de controles
+;linea, ESC y Ctrl-C abortan via ESCAPE. Cursores y resto de controles
 ;se ignoran. Eco via OSWRCH.
 ;----------------------------------------------------------------
 OSLINE:		LD	(EDSTART),HL
 EDLP:		CALL	OSRDCH
 		LD	(EDC),A
 		CP	CR
-		JR	Z,EDEND
+		JP	Z,EDEND
 		CP	LF
 		JR	Z,EDLP
 		CP	ESC
+		JR	Z,EDESC
+		CP	03H			;Ctrl-C (RUN/STOP)
 		JR	Z,EDESC
 		CP	15H			;Ctrl-U
 		JR	Z,EDKILL
@@ -468,16 +528,16 @@ EDDEL:		DEC	HL
 		CALL	OSWRCH
 		LD	A,08H
 		CALL	OSWRCH
-		JR	EDLP
+		JP	EDLP
 EDBELL:		LD	A,BEL
 		CALL	FASTOUT
-		JR	EDLP
+		JP	EDLP
 EDKILL:		LD	A,CR
 		CALL	OSWRCH
 		LD	A,LF
 		CALL	OSWRCH
 		LD	HL,(EDSTART)
-		JR	EDLP
+		JP	EDLP
 EDESC:		LD	HL,FLAGS
 		SET	7,(HL)
 		JP	ABORT
